@@ -1,0 +1,93 @@
+{
+  "_izoh": "Atribut Paneli sozlamalari. Bu faylni o'zgartirmang: panel menyusidagi 'Sozlamalar faylini ochish' sizning profilingizda nusxa yaratadi, o'sha nusxani tahrirlang.",
+  "profiles": [
+    {
+      "name": "land_use",
+      "match_fields": ["lu_id", "sinf1_kod", "sinf2_kod"],
+
+      "title_expression": "coalesce(\"lu_id\", '#' || $id) || '  ·  ' || coalesce(\"sinf2\", \"sinf1\", '')",
+
+      "groups": [
+        {"name": "Tasnif", "fields": ["lu_id", "sinf1_kod", "sinf2_kod", "zona_kod", "nomi"]},
+        {"name": "O'lchamlar", "fields": ["maydon_ga", "perimetr_m", "kenglik_m"]},
+        {"name": "Manba va talqin", "fields": ["manba", "usul", "ishonch", "osm_id", "v07_fid"]},
+        {"name": "Tekshiruv", "fields": ["tekshirildi", "izoh"]},
+        {"name": "Tizim", "fields": ["versiya", "fid", "uid", "created_at", "updated_at"], "collapsed": true}
+      ],
+
+      "labels": {
+        "lu_id": "lu_id",
+        "sinf1_kod": "Sinf 1",
+        "sinf2_kod": "Sinf 2",
+        "zona_kod": "Zona",
+        "nomi": "Nomi",
+        "maydon_ga": "Maydon, ga",
+        "perimetr_m": "Perimetr, m",
+        "kenglik_m": "Kenglik, m",
+        "manba": "Manba",
+        "usul": "Usul",
+        "ishonch": "Ishonch",
+        "osm_id": "OSM ID",
+        "v07_fid": "v0.7 FID",
+        "tekshirildi": "Tekshirildi",
+        "izoh": "Izoh",
+        "versiya": "Versiya",
+        "fid": "fid",
+        "uid": "uid",
+        "created_at": "Yaratilgan",
+        "updated_at": "Yangilangan"
+      },
+
+      "readonly": ["fid", "uid", "created_at", "updated_at", "maydon_ga", "perimetr_m"],
+      "multiline": ["izoh"],
+      "checkbox": ["tekshirildi"],
+      "no_suggest": ["lu_id", "nomi", "izoh", "osm_id", "v07_fid"],
+      "no_copy": ["lu_id", "osm_id", "v07_fid"],
+      "auto_now": ["updated_at"],
+      "decimals": {"maydon_ga": 4, "perimetr_m": 1, "kenglik_m": 1},
+
+      "lookups": [
+        {
+          "id": "sinf1",
+          "code_field": "sinf1_kod",
+          "name_field": "sinf1",
+          "values": {
+            "4": "Suv obyektlari va botqoqlar"
+          }
+        },
+        {
+          "id": "sinf2",
+          "code_field": "sinf2_kod",
+          "name_field": "sinf2",
+          "parent": "sinf1",
+          "parent_from_prefix": true,
+          "values": {
+            "42": {"name": "Kanallar", "parent": "4"}
+          }
+        },
+        {
+          "id": "zona",
+          "code_field": "zona_kod",
+          "name_field": "zona",
+          "values": {
+            "3": "O‘tish zonasi"
+          }
+        }
+      ],
+
+      "geometry": {
+        "area_field": "maydon_ga",
+        "area_unit": "ha",
+        "perimeter_field": "perimetr_m",
+        "perimeter_unit": "m"
+      },
+
+      "id_generator": {
+        "field": "lu_id",
+        "pattern": "S_{sinf2_kod}_{seq:05d}"
+      },
+
+      "unique": ["lu_id"]
+    }
+  ]
+}
