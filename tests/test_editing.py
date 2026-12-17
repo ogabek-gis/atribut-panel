@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness  # noqa: E402
 
 from qgis.core import NULL, QgsFeature, QgsGeometry, QgsProject, QgsRectangle, QgsVectorLayer  # noqa: E402
+from qgis.PyQt.QtCore import QByteArray, QVariant  # noqa: E402
 from qgis.PyQt.QtTest import QTest  # noqa: E402
 
 from atribut_panel.editors import MIXED  # noqa: E402
@@ -140,15 +141,17 @@ class Editing(harness.PanelCase):
         self.assertFalse(self.dock.editors["nomi"].widget.isVisible())
 
     def test_odd_layer_without_profile(self):
-        layer = QgsVectorLayer("Point?field=a:string&field=tags:map&field=d:double", "x", "memory")
+        layer = QgsVectorLayer("Point?field=a:string&field=blob:binary&field=d:double", "x", "memory")
         f = QgsFeature(layer.fields())
-        f["a"], f["tags"], f["d"] = "--5", {"k": "v"}, 1.5
+        self.assertEqual(layer.fields().field("blob").type(), QVariant.ByteArray)
+        f["a"], f["blob"], f["d"] = "--5", QByteArray(b"abc"), 1.5
         layer.dataProvider().addFeatures([f])
         QgsProject.instance().addMapLayer(layer)
         self.iface.setActiveLayer(layer)
         layer.selectAll()
-        self.assertEqual(list(self.dock.editors), ["a", "tags", "d"])
-        self.assertTrue(self.dock.editors["tags"].readonly)
+        self.assertEqual(list(self.dock.editors), ["a", "blob", "d"])
+        self.assertTrue(self.dock.editors["blob"].readonly)
+        self.assertIn("3 bayt", self.dock.editors["blob"]._text())
         self.assertFalse(self.dock.editors["d"].readonly)
 
 
