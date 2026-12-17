@@ -132,6 +132,10 @@ class PanelCase(unittest.TestCase):
 def main():
     """unittest.main(), lekin QGIS obyektlarini yo'q qilishdagi qulashlarsiz chiqadi."""
     result = unittest.main(module="__main__", exit=False, verbosity=2).result
+    if os.environ.get("GITHUB_ACTIONS"):  # xatolar Actions sahifasida logsiz ham ko'rinsin
+        for test, trace in result.failures + result.errors:
+            text = trace[-1500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+            print(f"::error title={test.id()}::{text}")
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0 if result.wasSuccessful() and result.testsRun else 1)
