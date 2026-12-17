@@ -3,9 +3,12 @@ name=Atribut Paneli
 qgisMinimumVersion=3.22
 description=ArcGIS Pro uslubidagi atribut paneli: tanlangan obyektlarni o'ng paneldan tez tahrirlash.
 about=Tanlangan bitta yoki bir nechta obyektning atributlarini o'ng tomondagi paneldan tahrirlash. Bir nechta obyektni birdaniga tahrirlash, bog'liq tasnif ro'yxatlari (sinf1 → sinf2), shablonlar, atributlarni nusxalash/qo'yish, maydon va perimetrni hisoblash, lu_id generatsiyasi.
-version=1.2.0
-author=Atribut Paneli
+version=1.3.0
+author=ogabek-gis
 email=
+homepage=https://github.com/ogabek-gis/atribut-panel
+repository=https://github.com/ogabek-gis/atribut-panel
+tracker=https://github.com/ogabek-gis/atribut-panel/issues
 tags=attributes,editing,attribute table,form,digitizing,land use,arcgis
 category=Vector
 icon=icon.svg
@@ -13,6 +16,7 @@ experimental=False
 deprecated=False
 hasProcessingProvider=no
 changelog=
+    1.3.0 - Yorliqlar QGIS bilan to'qnashmaydi, 64 bitli OSM ID, shablonlarda sinf1/sinf2 mosligi, config.json xatolari ko'rsatiladi
     1.2.0 - QGIS standartidagi interfeys: asboblar paneli, obyektlar daraxti, QgsMessageBar, QgsMultiEditToolButton
     1.1.0 - Avtomatik yozish, so'rov oynalarisiz ishlash, qatlam saqlanganda kutilayotgan qiymatlar yoziladi
     1.0.0 - Birinchi versiya

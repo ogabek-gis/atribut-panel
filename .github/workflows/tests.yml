@@ -1,0 +1,32 @@
+name: Testlar
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        qgis: [release-3_22, release-3_34, "3.40", "3.44"]
+    container: qgis/qgis:${{ matrix.qgis }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testlarni parallel yuritish
+        run: |
+          pids=""
+          for m in values editing tools; do
+            python3 tests/test_$m.py & pids="$pids $!"
+          done
+          status=0
+          for p in $pids; do wait "$p" || status=1; done
+          exit $status

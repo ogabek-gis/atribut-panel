@@ -1,0 +1,26 @@
+name: Reliz
+
+# v1.3.0 kabi teg yuborilganda o'rnatishga tayyor ZIP yasaydi
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versiyani tekshirish, ZIP yasash va chop etish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="${TAG#v}"
+          grep -qx "version=$v" atribut_panel/metadata.txt || { echo "metadata.txt versiyasi $v emas"; exit 1; }
+          awk -v h="## [$v]" 'index($0, h) == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md da [$v] bo'limi yo'q"; exit 1; }
+          git archive --format=zip --prefix=atribut_panel/ --add-file=LICENSE -o atribut_panel.zip HEAD:atribut_panel
+          gh release create "$TAG" atribut_panel.zip --title "$TAG" --notes-file notes.md

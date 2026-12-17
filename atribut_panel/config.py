@@ -29,16 +29,38 @@ def _read(path):
         return json.load(fh)
 
 
+def validate(config):
+    """Tuzilishni tekshiradi; xato bo'lsa tushunarli matnli ValueError ko'taradi."""
+    profiles = config.get("profiles") if isinstance(config, dict) else None
+    if not isinstance(profiles, list):
+        raise ValueError("“profiles” ro'yxati yo'q")
+    for n, prof in enumerate(profiles, 1):
+        if not isinstance(prof, dict):
+            raise ValueError(f"{n}-profil obyekt emas")
+        where = f"“{prof.get('name') or n}” profili"
+        for key, empty in EMPTY_PROFILE.items():
+            if key in prof and not isinstance(prof[key], type(empty)):
+                raise ValueError(f"{where}: “{key}” noto'g'ri turda")
+        for spec in prof.get("lookups", []):
+            if not isinstance(spec, dict) or not spec.get("id") or not spec.get("code_field"):
+                raise ValueError(f"{where}: “lookups” ichida “id” va “code_field” bo'lishi shart")
+        for group in prof.get("groups", []):
+            if not isinstance(group, dict):
+                raise ValueError(f"{where}: “groups” ichida obyekt bo'lishi kerak")
+    return config
+
+
 def load_config():
-    """Foydalanuvchi sozlamasi bo'lsa — o'sha, aks holda standart."""
+    """(sozlama, xato) qaytaradi. Foydalanuvchi fayli buzuq bo'lsa, standart sozlama va xato matni."""
     path = user_config_path()
     if os.path.exists(path):
         try:
-            return _read(path)
-        except Exception as exc:  # noqa: BLE001
+            return validate(_read(path)), None
+        except (OSError, ValueError) as exc:  # JSONDecodeError ham ValueError
             QgsMessageLog.logMessage(
                 f"config.json o'qilmadi ({exc}); standart sozlama ishlatiladi.", LOG_TAG, Qgis.Warning)
-    return _read(DEFAULT_PATH)
+            return _read(DEFAULT_PATH), str(exc)
+    return _read(DEFAULT_PATH), None
 
 
 EMPTY_PROFILE = {

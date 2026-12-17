@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime
 
-from qgis.PyQt.QtCore import Qt, QSize, QTimer, QVariant, QDateTime, QUrl
+from qgis.PyQt.QtCore import QDate, QDateTime, QEvent, QSize, Qt, QTimer, QUrl, QVariant
 from qgis.PyQt.QtGui import QKeySequence, QDesktopServices
 from qgis.PyQt.QtWidgets import (QAction, QApplication, QFrame, QGridLayout, QSplitter, QToolBar,
                                  QTreeWidget, QTreeWidgetItem,
@@ -18,9 +18,9 @@ from qgis.core import (QgsApplication, QgsIconUtils, QgsDistanceArea, QgsExpress
 from qgis.gui import QgsCollapsibleGroupBox, QgsDockWidget, QgsFilterLineEdit, QgsMessageBar
 
 from . import config as cfg
-from .editors import (MIXED, BoolEditor, LookupEditor, TextEditor, ValueMapEditor,
+from .editors import (EDITABLE_TYPES, MIXED, BoolEditor, LookupEditor, TextEditor, ValueMapEditor,
                       text_to_value, value_to_text)
-from .lookups import Lookup, is_null, norm_code
+from .lookups import Lookup, is_null, natural_key, norm_code
 
 SETTINGS = "atribut_panel"
 NULL_GUID = "{2839923C-8B7D-419E-B84B-CA2FE9B80EC7}"  # QGIS ValueMap'dagi NULL belgisi
@@ -30,13 +30,37 @@ def icon(name):
     return QgsApplication.getThemeIcon(name)
 
 
+class _ShortcutRoot(QWidget):
+    """Panel fokusda bo'lganda QGIS bilan to'qnashadigan tugmalarni o'ziga oladi.
+
+    Ctrl+Shift+V yoki Ctrl+1 kabi tugmalar QGIS asosiy oynasida ham band. Qt bunday
+    "ikki ma'noli" yorliqda hech qaysi amalni bajarmaydi, shuning uchun ShortcutOverride
+    orqali tugmani oddiy KeyPress sifatida so'rab olamiz.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.handlers = {}  # "Ctrl+1" -> slot
+
+    def event(self, e):
+        if e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            mods = int(e.modifiers()) & ~int(Qt.KeypadModifier)
+            slot = self.handlers.get(QKeySequence(mods | e.key()).toString(QKeySequence.PortableText))
+            if slot is not None:
+                e.accept()
+                if e.type() == QEvent.KeyPress:
+                    slot()
+                return True
+        return super().event(e)
+
+
 class AtributDock(QgsDockWidget):
     def __init__(self, iface, parent=None):
         super().__init__("Atributlar", parent)
         self.setObjectName("AtributPaneliDock")
         self.iface = iface
         self.layer = None
-        self.config = cfg.load_config()
+        self.config, config_error = cfg.load_config()
         self.profile = dict(cfg.EMPTY_PROFILE)
         self.lookups = {}
         self.editors = {}          # field name -> FieldEditor
@@ -61,12 +85,14 @@ class AtributDock(QgsDockWidget):
         self._auto_timer.timeout.connect(self._auto_apply)
 
         self._build_ui()
+        if config_error:
+            self._warn_config(config_error)
         self.iface.currentLayerChanged.connect(self.set_layer)
         self.set_layer(self.iface.activeLayer())
 
     # ================================================================== UI
     def _build_ui(self):
-        root = QWidget()
+        root = _ShortcutRoot()
         v = QVBoxLayout(root)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
@@ -91,6 +117,7 @@ class AtributDock(QgsDockWidget):
         self.act_copy = tb.addAction(icon("/mActionEditCopy.svg"), "Atributlarni nusxalash (Ctrl+Shift+C)", self._copy)
         self.act_paste = tb.addAction(icon("/mActionEditPaste.svg"), "Atributlarni qo'yish (Ctrl+Shift+V)", self._paste)
         self.presets_menu = QMenu(self)
+        self.presets_menu.setToolTipsVisible(True)
         self.presets_menu.aboutToShow.connect(self._fill_presets_menu)
         self.btn_presets = QToolButton()
         self.btn_presets.setIcon(icon("/mActionNewBookmark.svg"))
@@ -193,7 +220,9 @@ class AtributDock(QgsDockWidget):
         self._update_buttons_mode()
 
         # --- klaviatura
-        def sc(seq, slot):
+        def sc(seq, slot, override=False):
+            if override:
+                root.handlers[seq] = slot
             s = QShortcut(QKeySequence(seq), root)
             s.setContext(Qt.WidgetWithChildrenShortcut)
             s.activated.connect(slot)
@@ -203,11 +232,12 @@ class AtributDock(QgsDockWidget):
         sc("Escape", lambda: self.revert() if self._has_changes() else None)
         sc("Alt+Right", lambda: self._step(1))
         sc("Alt+Left", lambda: self._step(-1))
-        sc("Ctrl+Shift+C", self._copy)
-        sc("Ctrl+Shift+V", self._paste)
-        sc("Ctrl+F", lambda: (self.search.setFocus(), self.search.selectAll()))
+        # QGIS'da ham band bo'lishi mumkin bo'lgan tugmalar
+        sc("Ctrl+Shift+C", self._copy, override=True)
+        sc("Ctrl+Shift+V", self._paste, override=True)
+        sc("Ctrl+F", lambda: (self.search.setFocus(), self.search.selectAll()), override=True)
         for n in range(1, 10):
-            sc(f"Ctrl+{n}", lambda n=n: self._apply_preset_by_number(n))
+            sc(f"Ctrl+{n}", lambda n=n: self._apply_preset_by_number(n), override=True)
 
     def _update_buttons_mode(self):
         manual = not self.act_auto.isChecked()
@@ -255,7 +285,9 @@ class AtributDock(QgsDockWidget):
             (layer.featuresDeleted, self._on_features_deleted),
             (layer.updatedFields, self._on_fields_changed),
             (layer.willBeDeleted, self._on_layer_deleted),
-            (layer.nameChanged, self._update_header),
+            (layer.nameChanged, self._refresh_titles),
+            (layer.layerModified, self._update_edit_state),
+            (layer.afterCommitChanges, self._update_edit_state),
         ]
         for sig, slot in pairs:
             try:
@@ -273,14 +305,14 @@ class AtributDock(QgsDockWidget):
         self.features, self.selected_ids, self.scope_ids, self.computed = {}, [], [], {}
         if self.layer is None:
             self._clear_form()
-            self._update_header()
+            self._update_edit_state()
             self._show_empty("Vektor qatlamni tanlang (Qatlamlar panelida)." if layer is None or
                              layer.type() != QgsMapLayer.VectorLayer else "Bu qatlam vektor emas.")
             return
         self._connect_layer(self.layer, True)
         self.profile = cfg.profile_for_layer(self.config, self.layer)
         self._build_form()
-        self._update_header()
+        self._update_edit_state()
         self._on_selection_changed()
 
     def _on_layer_deleted(self):
@@ -288,17 +320,24 @@ class AtributDock(QgsDockWidget):
         self.layer = None
         self.features, self.selected_ids, self.scope_ids, self.computed = {}, [], [], {}
         self._clear_form()
-        self._update_header()
+        self._update_edit_state()
         self._show_empty("Vektor qatlamni tanlang.")
 
+    def _warn_config(self, error):
+        self.bar.pushWarning("config.json", f"Faylda xato bor, standart sozlama ishlatildi: {error}")
+
     def reload_config(self):
-        self.config = cfg.load_config()
+        self.config, error = cfg.load_config()
         lyr = self.layer
         if lyr is not None:
+            self._maybe_save()
             self._connect_layer(lyr, False)
             self.layer = None
             self.set_layer(lyr)
-        self.bar.pushInfo("", "Sozlamalar qayta yuklandi.")
+        if error:
+            self._warn_config(error)
+        else:
+            self.bar.pushInfo("", "Sozlamalar qayta yuklandi.")
 
     def _open_config(self):
         path = cfg.ensure_user_config()
@@ -373,6 +412,7 @@ class AtributDock(QgsDockWidget):
                 rows.append(ed)
             lay.addWidget(box)
             self.groups.append((box, rows))
+            box.collapsedStateChanged.connect(lambda _c: self._filter_fields(self.search.text()))
         lay.addStretch(1)
 
         # yorliqlar ustuni - barcha guruhlarda bir xil kenglik
@@ -409,6 +449,7 @@ class AtributDock(QgsDockWidget):
         caps = layer.dataProvider().capabilities()
         readonly = (name in prof.get("readonly", []) or idx in layer.primaryKeyAttributes() or
                     fields.fieldOrigin(idx) in (QgsFields.OriginJoin, QgsFields.OriginExpression) or
+                    field.type() not in EDITABLE_TYPES or
                     not (caps & QgsVectorDataProvider.ChangeAttributeValues) or layer.readOnly())
 
         if name in self.lookups:
@@ -441,8 +482,7 @@ class AtributDock(QgsDockWidget):
                 uniq = layer.uniqueValues(idx, 201)
             except Exception:  # noqa: BLE001
                 uniq = set()
-            vals = sorted({value_to_text(u) for u in uniq if not is_null(u)},
-                          key=lambda t: (0, int(t), "") if t.lstrip("-").isdigit() else (1, 0, t.lower()))
+            vals = sorted({value_to_text(u) for u in uniq if not is_null(u)}, key=natural_key)
             if len(uniq) <= 200:
                 suggestions = vals
                 combo = len(vals) <= 25
@@ -452,16 +492,20 @@ class AtributDock(QgsDockWidget):
         text = (text or "").strip()
         hide_empty = self.act_hide_empty.isChecked()
         for box, rows in getattr(self, "groups", []):
-            any_visible = False
+            shown = set()
             for ed in rows:
                 vis = not text or ed.matches(text)
                 if vis and hide_empty and not ed.is_dirty() and not ed.has_computed():
                     vis = not is_null(ed._orig)
-                ed.set_row_visible(vis)
-                any_visible = any_visible or vis
-            box.setVisible(any_visible)
-            if text and any_visible and box.isCollapsed():
+                if vis:
+                    shown.add(ed)
+            box.setVisible(bool(shown))
+            if text and shown and box.isCollapsed():
                 box.setCollapsed(False)
+            # Yopiq guruh ichidagilarni ko'rsatmaymiz, aks holda ular sarlavha ustiga chiqadi
+            collapsed = box.isCollapsed()
+            for ed in rows:
+                ed.set_row_visible(ed in shown and not collapsed)
 
     def _rebuild_lookups(self):
         if not self.layer:
@@ -474,7 +518,7 @@ class AtributDock(QgsDockWidget):
         self.bar.pushInfo("", "Tasnif ro'yxatlari yangilandi.")
 
     # ============================================================ selection
-    def _show_empty(self, text, select_btn=False):
+    def _show_empty(self, text):
         self.empty_lbl.setText(text)
         self.stack.setCurrentIndex(0)
         self.tree.blockSignals(True)
@@ -508,8 +552,7 @@ class AtributDock(QgsDockWidget):
         if not ids:
             self.features = {}
             self.scope_ids = []
-            self._show_empty("Obyekt tanlanmagan.\nXaritada bir yoki bir nechta obyektni tanlang.",
-                             select_btn=True)
+            self._show_empty("Obyekt tanlanmagan.\nXaritada bir yoki bir nechta obyektni tanlang.")
             return
         self._fetch(ids)
         self._fill_tree()
@@ -521,6 +564,32 @@ class AtributDock(QgsDockWidget):
         req = QgsFeatureRequest().setFilterFids(list(ids)).setFlags(QgsFeatureRequest.NoGeometry)
         self.features = {f.id(): f for f in self.layer.getFeatures(req)}
         self.selected_ids = [i for i in ids if i in self.features]
+
+    def _title_expression(self):
+        """(ifoda, kontekst) — ifoda bo'lmasa yoki xato bo'lsa (None, None)."""
+        text = self.profile.get("title_expression") or self.layer.displayExpression()
+        expr = QgsExpression(text) if text else None
+        if expr is None or expr.hasParserError():
+            return None, None
+        ctx = QgsExpressionContext(QgsExpressionContextUtils.globalProjectLayerScopes(self.layer))
+        expr.prepare(ctx)
+        return expr, ctx
+
+    def _root_title(self):
+        return f"{self.layer.name()}  [{len(self.selected_ids)}]"
+
+    def _refresh_titles(self, *_args):
+        """Atribut yoki qatlam nomi o'zgargach daraxtdagi yozuvlarni yangilaydi."""
+        root = self.tree.topLevelItem(0)
+        if root is None or self.layer is None:
+            return
+        root.setText(0, self._root_title())
+        expr, ctx = self._title_expression()
+        for i in range(root.childCount()):
+            item = root.child(i)
+            feat = self.features.get(item.data(0, Qt.UserRole))
+            if feat is not None:
+                item.setText(0, self._feature_title(feat, expr, ctx))
 
     def _feature_title(self, f, expr, ctx):
         if expr is not None:
@@ -535,14 +604,8 @@ class AtributDock(QgsDockWidget):
         t.blockSignals(True)
         t.clear()
         ids = self.selected_ids
-        exp_text = self.profile.get("title_expression") or self.layer.displayExpression()
-        expr, ctx = None, None
-        if exp_text:
-            expr = QgsExpression(exp_text)
-            ctx = QgsExpressionContext(QgsExpressionContextUtils.globalProjectLayerScopes(self.layer))
-            if expr.hasParserError():
-                expr = None
-        root = QTreeWidgetItem([f"{self.layer.name()}  [{len(ids)}]"])
+        expr, ctx = self._title_expression()
+        root = QTreeWidgetItem([self._root_title()])
         root.setData(0, Qt.UserRole, None)
         root.setIcon(0, QgsIconUtils.iconForLayer(self.layer))
         root.setToolTip(0, "Barcha tanlangan obyektlarni birga tahrirlash")
@@ -582,8 +645,6 @@ class AtributDock(QgsDockWidget):
         n = min(root.childCount(), 2000)
         i = root.indexOfChild(cur) if cur is not root else (-1 if d > 0 else 0)
         self.tree.setCurrentItem(root.child((i + d) % n))
-
-
 
     def _load_editors(self, keep_dirty=False, skip_clean_marked=False):
         feats = [self.features[f] for f in self.scope_ids if f in self.features]
@@ -677,6 +738,12 @@ class AtributDock(QgsDockWidget):
         if self._has_changes() and not any(ed._invalid for ed in self.editors.values()):
             self.apply(silent=True)
 
+    def _auto_apply_pending(self):
+        """Taymer kutilayotgan bo'lsa, uni kutmasdan yozadi (plagin o'chirilayotganda)."""
+        if self._auto_timer.isActive():
+            self._auto_timer.stop()
+            self._auto_apply()
+
     def _before_commit(self, *args):
         """QGIS'da qatlam saqlanayotganda - panelda yozilmay qolgan narsa bo'lsa, avval yozamiz."""
         self._auto_timer.stop()
@@ -686,6 +753,8 @@ class AtributDock(QgsDockWidget):
     def _now_value(self, field):
         if field.type() == QVariant.DateTime:
             return QDateTime.currentDateTime()
+        if field.type() == QVariant.Date:
+            return QDate.currentDate()
         return datetime.now().astimezone().isoformat(timespec="milliseconds")
 
     def apply(self, silent=False):
@@ -784,6 +853,7 @@ class AtributDock(QgsDockWidget):
             if ed.is_dirty():
                 ed.mark_clean()
         self._load_editors(keep_dirty=False, skip_clean_marked=True)
+        self._refresh_titles()
         if silent:
             self.status_lbl.setText("Yozildi. Qatlam hali saqlanmagan.")
         else:
@@ -810,6 +880,7 @@ class AtributDock(QgsDockWidget):
         self._fetch(self.selected_ids)
         self.scope_ids = [f for f in self.scope_ids if f in self.features]
         self._load_editors(keep_dirty=True)
+        self._refresh_titles()
 
     def _on_features_deleted(self, *args):
         self._suppress_prompt = True
@@ -837,10 +908,7 @@ class AtributDock(QgsDockWidget):
         self._update_edit_state()
         self._external_refresh()
 
-    # ============================================================ header / editing state
-    def _update_header(self):
-        self._update_edit_state()
-
+    # ============================================================ editing state
     def _update_edit_state(self):
         layer = self.layer
         has = layer is not None
@@ -862,23 +930,23 @@ class AtributDock(QgsDockWidget):
             self._ro_warned = layer.id()
             self.bar.pushWarning("", "Bu qatlam faqat o'qish uchun.")
 
-
-
-
-
     def _toggle_editing(self):
         if self.layer is None:
             return
         if self.iface.activeLayer() is not self.layer:
             self.iface.setActiveLayer(self.layer)
+        if self.layer.isEditable():
+            # Kutilayotgan qiymat avval buferga tushsin, aks holda taymer rejimni qayta yoqib yuboradi
+            self._maybe_save()
         self.iface.actionToggleEditing().trigger()
         self._update_edit_state()
 
     def _save_layer(self):
         if self.layer is None:
             return
-        if self._has_changes():
-            self.apply()
+        if self._has_changes() and not self.apply():
+            self._update_edit_state()
+            return
         if self.iface.activeLayer() is not self.layer:
             self.iface.setActiveLayer(self.layer)
         self.iface.actionSaveActiveLayerEdits().trigger()
@@ -933,7 +1001,7 @@ class AtributDock(QgsDockWidget):
             pass
         if vals is None:
             vals = self._clipboard
-        if not vals:
+        if not vals or not isinstance(vals, dict):
             self.bar.pushWarning("", "Avval obyekt atributlarini nusxalang.")
             return
         n = self._set_texts(vals)
@@ -951,6 +1019,12 @@ class AtributDock(QgsDockWidget):
                 continue
             ed.set_value(v, dirty=True)
             n += 1
+        # Qo'lda tanlangandagidek: sinf2 qo'yilsa sinf1 to'ladi, mos kelmagan sinf2 tozalanadi.
+        # Avval otalar, keyin bolalar.
+        touched = [self.editors[k] for k in vals if isinstance(self.editors.get(k), LookupEditor)]
+        for ed in sorted(touched, key=lambda e: e.name not in self._children):
+            if not ed.readonly:
+                self._cascade(ed)
         self._sync_filters()
         self._filter_fields(self.search.text())
         self._update_footer()
@@ -982,9 +1056,8 @@ class AtributDock(QgsDockWidget):
             a = m.addAction("Shablonlar yo'q")
             a.setEnabled(False)
         for i, (name, vals) in enumerate(presets.items(), 1):
-            a = m.addAction(f"{name}")
-            if i <= 9:
-                a.setShortcut(QKeySequence(f"Ctrl+{i}"))
+            # Yorliq faqat matn sifatida: setShortcut() paneldagi QShortcut bilan to'qnashadi
+            a = m.addAction(f"{name}\tCtrl+{i}" if i <= 9 else name)
             a.setToolTip(", ".join(f"{k}={v}" for k, v in vals.items()))
             a.triggered.connect(lambda _c=False, n=name: self._apply_preset(n))
         m.addSeparator()
@@ -1102,9 +1175,17 @@ class AtributDock(QgsDockWidget):
         field, pattern = gen.get("field"), gen.get("pattern", "")
         if layer is None or not self.scope_ids or not field or "{seq" not in pattern:
             return
-        pos = pattern.index("{seq")
-        head_tpl, tail_tpl = pattern[:pos], pattern[pos:]
-        placeholders = set(re.findall(r"{(\w+)", head_tpl))
+        m = re.fullmatch(r"(.*?)({seq(?::[^{}]*)?})(.*)", pattern)
+        try:
+            if m is None:
+                raise ValueError(pattern)
+            head_tpl, seq_tpl, tail_tpl = m.groups()
+            seq_tpl.format(seq=1)
+            placeholders = set(re.findall(r"{(\w+)", head_tpl + tail_tpl))
+            (head_tpl + tail_tpl).format(**dict.fromkeys(placeholders, ""))
+        except (ValueError, KeyError, IndexError):
+            self.bar.pushWarning("", f"Identifikator shabloni noto'g'ri: {pattern}")
+            return
 
         def vals_for(fid):
             f = self.features[fid]
@@ -1143,13 +1224,18 @@ class AtributDock(QgsDockWidget):
             if any(not pv[p] for p in placeholders):
                 skipped += 1
                 continue
-            head = head_tpl.format(**pv)
-            if head not in counters:
-                rx = re.compile(re.escape(head) + r"(\d+)")
+            key = (head_tpl.format(**pv), tail_tpl.format(**pv))
+            if key not in counters:
+                rx = re.compile(re.escape(key[0]) + r"([0-9]+)" + re.escape(key[1]))
                 nums = [int(m.group(1)) for s in existing for m in [rx.match(s)] if m]
-                counters[head] = max(nums, default=0)
-            counters[head] += 1
-            res[fid] = {field: head + tail_tpl.format(seq=counters[head], **pv)}
+                counters[key] = max(nums, default=0)
+            counters[key] += 1
+            text = key[0] + seq_tpl.format(seq=counters[key]) + key[1]
+            try:
+                res[fid] = {field: text_to_value(layer.fields().at(idx), text)}
+            except ValueError:
+                self.bar.pushWarning("", f"“{text}” qiymati “{field}” maydoni turiga mos emas.")
+                return
         if skipped:
             self.bar.pushWarning("", f"{skipped} ta obyekt o'tkazib yuborildi: "
                                   f"{', '.join(sorted(placeholders))} bo'sh.")
@@ -1174,6 +1260,8 @@ class AtributDock(QgsDockWidget):
         super().closeEvent(e)
 
     def cleanup(self):
+        self._auto_apply_pending()
+        self._refresh_timer.stop()
         try:
             self.iface.currentLayerChanged.disconnect(self.set_layer)
         except (TypeError, RuntimeError):

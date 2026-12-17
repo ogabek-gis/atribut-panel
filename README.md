@@ -1,14 +1,22 @@
 # Atribut Paneli — QGIS plagini
 
+[![Testlar](https://github.com/ogabek-gis/atribut-panel/actions/workflows/tests.yml/badge.svg)](https://github.com/ogabek-gis/atribut-panel/actions/workflows/tests.yml)
+[![Litsenziya: GPL v2+](https://img.shields.io/badge/litsenziya-GPL--2.0--or--later-blue.svg)](LICENSE)
+
+> **English:** a QGIS dock panel for fast attribute editing, modelled on the ArcGIS Pro *Attributes* pane. Edit one or many selected features at once, with linked code/name classifiers, presets, copy/paste, area and perimeter calculation and ID generation. The interface is in Uzbek.
+
 ArcGIS Pro'dagi **Attributes** paneliga o'xshaydi: xaritada obyekt tanlaysiz, uning atributlari o'ng paneldagi formada chiqadi va o'sha joyning o'zida tahrirlanadi.
+
+![Atribut paneli: land_use qatlamidagi kanal tahrirlanmoqda](docs/panel.png)
 
 ## O'rnatish
 
-1. QGIS → **Plugins → Manage and Install Plugins… → Install from ZIP**
-2. `atribut_panel.zip` faylini tanlab **Install Plugin** tugmasini bosing.
-3. Panel o'ng tomonda paydo bo'ladi. Yopsangiz, asboblar panelidagi belgi yoki **Vector → Atribut Paneli** orqali qayta ochiladi.
+1. [Releases](https://github.com/ogabek-gis/atribut-panel/releases/latest) sahifasidan `atribut_panel.zip` faylini yuklab oling.
+2. QGIS → **Plugins → Manage and Install Plugins… → Install from ZIP**
+3. Yuklangan faylni tanlab **Install Plugin** tugmasini bosing.
+4. Panel o'ng tomonda paydo bo'ladi. Yopsangiz, asboblar panelidagi belgi yoki **Vector → Atribut Paneli** orqali qayta ochiladi.
 
-QGIS 3.22 yoki undan yangi versiya kerak (3.34 da sinab ko'rilgan).
+QGIS 3.22 yoki undan yangi 3.x versiyasi kerak. QGIS 4 (Qt6) hozircha qo'llab-quvvatlanmaydi.
 
 ## Imkoniyatlari
 
@@ -32,11 +40,12 @@ Panel QGIS'ning o'z elementlari bilan qurilgan: tepada asboblar paneli, ostida q
 
 **Avtomatik yozish (standart).** «Qo'llash»ni bosish shart emas: maydonni o'zgartirganingizdan bir lahzadan keyin, boshqa obyektni tanlaganingizda yoki qatlamni saqlaganingizda qiymat obyektga o'zi yoziladi. Hech qanday so'rov oynasi chiqmaydi. Bazaga yozilishi uchun qatlamni saqlang. Xato bo'lsa — Ctrl+Z. Bu rejimni ⚙ menyusida o'chirish mumkin.
 
-**Tahrirlash rejimi.** Qatlam tahrirlash rejimida bo'lmasa, «Qo'llash» bosilganda bu rejim o'zi yoqiladi. O'zgarishlar QGIS tahrir buferiga yoziladi, ularni bazaga yozish uchun qatlamni saqlang (paneldagi 💾 tugmasi yoki odatdagidek QGIS orqali).
+**Tahrirlash rejimi.** Qatlam tahrirlash rejimida bo'lmasa, birinchi qiymat yozilganda bu rejim o'zi yoqiladi. O'zgarishlar QGIS tahrir buferiga yoziladi, ularni bazaga yozish uchun qatlamni saqlang (paneldagi 💾 tugmasi yoki odatdagidek QGIS orqali).
 
 ### Sozlamalar (⚙ menyusi)
-- **Avtomatik qo'llash**: har bir o'zgarishdan keyin «Qo'llash»ni kutmasdan yozadi (ArcGIS'dagi *Auto Apply* kabi).
-- **Tanlov o'zgarganda so'rash**: saqlanmagan o'zgarish qolib ketmasligi uchun.
+- **O'zgarishlarni avtomatik yozish** (standart holatda yoqilgan): «Qo'llash»ni kutmasdan yozadi (ArcGIS'dagi *Auto Apply* kabi).
+- **Tanlov o'zgarganda so'rash** (standart holatda o'chiq): faqat avtomatik yozish o'chirilganda ishlaydi. Bu ham o'chiq bo'lsa, o'zgarishlar so'ramasdan yoziladi.
+- **Bo'sh (NULL) maydonlarni yashirish**: faqat to'ldirilgan maydonlar ko'rinadi.
 
 ## Klaviatura
 
@@ -48,6 +57,8 @@ Panel QGIS'ning o'z elementlari bilan qurilgan: tepada asboblar paneli, ostida q
 | Ctrl+Shift+C / V | Atributlarni nusxalash / qo'yish |
 | Ctrl+1 … 9 | Shablon |
 | Ctrl+F | Maydon qidirish |
+
+Bu tugmalar fokus panelda bo'lganda ishlaydi.
 
 Panelni ochib-yopish uchun o'zingiz tugma biriktirishingiz mumkin: **Settings → Keyboard Shortcuts → «Atributlar paneli»**.
 
@@ -76,7 +87,7 @@ Ro'yxatlar ikki manbadan yig'iladi: qatlamdagi mavjud qiymatlardan va sozlamalar
 }
 ```
 
-`parent_from_prefix: true` bo'lsa, kodning birinchi raqamlari ota-sinf deb olinadi: 42 → 4. Faylni saqlagach, ⚙ → **Sozlamalarni qayta yuklash** ni bosing.
+`parent_from_prefix: true` bo'lsa, kodning birinchi raqamlari ota-sinf deb olinadi: 42 → 4. Faylni saqlagach, ⚙ → **Sozlamalarni qayta yuklash** ni bosing. Faylda xato bo'lsa, panel uni ko'rsatadi va standart sozlama bilan ishlayveradi.
 
 Fayldagi boshqa sozlamalar:
 - `groups`: qaysi maydon qaysi guruhda turishi, `collapsed` — guruh yopiq holda ochiladimi
@@ -93,3 +104,26 @@ Fayldagi boshqa sozlamalar:
 - `match_fields`: profil qaysi qatlamga qo'llanishini belgilaydi (qatlamda shu maydonlarning hammasi bo'lishi kerak)
 
 Boshqa qatlamlar uchun ham shu faylga yangi profil qo'shsangiz bo'ladi. Profilga mos kelmaydigan qatlamlar ham panelda ishlaydi: maydonlar turiga qarab avtomatik vidjet tanlanadi, QGIS'da sozlangan *Value Map* ro'yxatlari ham hisobga olinadi.
+
+## Ishlab chiquvchilar uchun
+
+```text
+atribut_panel/   plagin kodi (ZIP'ga faqat shu papka va LICENSE kiradi)
+tests/           oynasiz QGIS'da ishlaydigan testlar
+```
+
+Testlarni QGIS Python'i bilan ishga tushiring (Windows'da `python-qgis.bat`, Linux'da `python3`):
+
+```bash
+python3 tests/test_values.py
+python3 tests/test_editing.py
+python3 tests/test_tools.py
+```
+
+Yangi versiya chiqarish: `atribut_panel/metadata.txt` dagi `version` ni yangilang, `CHANGELOG.md` ga bo'lim qo'shing, so'ng `v1.3.0` ko'rinishidagi tegni yuboring. ZIP'ni GitHub Actions yasaydi.
+
+Xato topsangiz yoki taklifingiz bo'lsa, [Issues](https://github.com/ogabek-gis/atribut-panel/issues) bo'limiga yozing.
+
+## Litsenziya
+
+[GPL-2.0-or-later](LICENSE)

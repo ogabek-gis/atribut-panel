@@ -7,6 +7,8 @@ Lug'at ikki manbadan yig'iladi:
 Ma'lumotdagi yozilish (masalan, apostrof turi) ustun turadi — shunda tahrir
 mavjud qiymatlarni "buzmaydi".
 """
+import re
+
 from qgis.core import QgsFeatureRequest, NULL
 
 
@@ -15,23 +17,21 @@ def is_null(v):
 
 
 def norm_code(v):
-    """4, 4.0, '4', ' 4 ' → '4'. NULL → ''."""
+    """4, 4.0, '4', ' 4 ', '4.0' → '4'. NULL → ''. Boshidagi nollar saqlanadi: '01' → '01'."""
     if is_null(v):
         return ""
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
     s = str(v).strip()
-    try:
-        return str(int(s))
-    except ValueError:
-        pass
-    try:
-        f = float(s)
-        if f.is_integer():
-            return str(int(f))
-    except ValueError:
-        pass
-    return s
+    m = re.fullmatch(r"(-?[0-9]+)(?:\.0*)?", s)
+    return m.group(1) if m else s
+
+
+def natural_key(text):
+    """Tartiblash kaliti: avval butun sonlar (qiymati bo'yicha), keyin matnlar."""
+    if re.fullmatch(r"-?[0-9]+", text):
+        return (0, int(text), text)
+    return (1, 0, text.lower())
 
 
 class Lookup:
@@ -48,14 +48,21 @@ class Lookup:
     # ------------------------------------------------------------------ build
     def build(self, layer):
         self.entries = {}
+        fields = layer.fields()
+        numeric = fields.field(self.code_field).isNumeric()
+
+        def spec_code(code):
+            code = norm_code(code)
+            # son maydonida 4 turadi, sozlamada esa "04" yozilgan bo'lishi mumkin
+            return str(int(code)) if numeric and re.fullmatch(r"-?[0-9]+", code) else code
+
         for code, val in self._spec_values.items():
             if isinstance(val, dict):
-                self.entries[norm_code(code)] = {"name": val.get("name", ""),
-                                                 "parent": norm_code(val.get("parent"))}
+                self.entries[spec_code(code)] = {"name": val.get("name", ""),
+                                                 "parent": spec_code(val.get("parent"))}
             else:
-                self.entries[norm_code(code)] = {"name": str(val), "parent": ""}
+                self.entries[spec_code(code)] = {"name": str(val), "parent": ""}
 
-        fields = layer.fields()
         attrs = [self.code_field]
         if self.name_field and fields.indexOf(self.name_field) >= 0:
             attrs.append(self.name_field)
@@ -88,9 +95,7 @@ class Lookup:
 
     # ---------------------------------------------------------------- queries
     def sorted_codes(self):
-        def key(c):
-            return (0, int(c), "") if c.lstrip("-").isdigit() else (1, 0, c)
-        return sorted(self.entries, key=key)
+        return sorted(self.entries, key=natural_key)
 
     def name(self, code):
         ent = self.entries.get(norm_code(code))

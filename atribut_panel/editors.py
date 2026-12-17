@@ -6,8 +6,11 @@ Har bir muharrir quyidagi holatlarni biladi:
   * o'zgartirilgan (dirty) — faqat shu maydonlar saqlanadi;
   * hisoblangan (har bir obyekt uchun alohida qiymat, masalan maydon yuzasi).
 """
-from qgis.PyQt.QtCore import QObject, Qt, QVariant, QDateTime, QDate, QTime, pyqtSignal
-from qgis.PyQt.QtGui import QIntValidator, QFontMetrics
+import math
+
+from qgis.PyQt.QtCore import (QByteArray, QDate, QDateTime, QObject, QRegularExpression, Qt, QTime,
+                              QVariant, pyqtSignal)
+from qgis.PyQt.QtGui import QFontMetrics, QRegularExpressionValidator
 from qgis.PyQt.QtWidgets import (QCheckBox, QComboBox, QCompleter, QLabel, QLineEdit,
                                  QPlainTextEdit, QSizePolicy)
 from qgis.core import NULL
@@ -25,7 +28,16 @@ MIXED = _Mixed()
 MIXED_TEXT = "Turli qiymatlar"
 NULL_TEXT = "NULL"
 
-INT_TYPES = (QVariant.Int, QVariant.UInt, QVariant.LongLong, QVariant.ULongLong)
+INT_RANGES = {
+    QVariant.Int: (-2 ** 31, 2 ** 31 - 1),
+    QVariant.UInt: (0, 2 ** 32 - 1),
+    QVariant.LongLong: (-2 ** 63, 2 ** 63 - 1),
+    QVariant.ULongLong: (0, 2 ** 64 - 1),
+}
+INT_TYPES = tuple(INT_RANGES)
+# Matn ko'rinishida xavfsiz tahrirlash mumkin bo'lgan turlar (ro'yxat, JSON, BLOB kirmaydi)
+EDITABLE_TYPES = INT_TYPES + (QVariant.Double, QVariant.String, QVariant.Bool,
+                              QVariant.Date, QVariant.DateTime, QVariant.Time)
 
 
 # ----------------------------------------------------------------- conversions
@@ -36,6 +48,8 @@ def value_to_text(value, decimals=None):
         return value.toString(Qt.ISODateWithMs)
     if isinstance(value, (QDate, QTime)):
         return value.toString(Qt.ISODate)
+    if isinstance(value, (QByteArray, bytes)):
+        return f"BLOB, {len(value)} bayt"
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float):
@@ -46,6 +60,21 @@ def value_to_text(value, decimals=None):
     return str(value)
 
 
+def _parse_int(text, limits):
+    """Aniqlikni yo'qotmasdan butun songa o'giradi (64 bitli OSM ID'lar uchun muhim)."""
+    s = text.replace(" ", "").replace(",", ".")
+    try:
+        n = int(s)
+    except ValueError:
+        f = float(s)
+        if not f.is_integer():  # 1.7 ni jimgina 1 ga aylantirmaymiz
+            raise ValueError(text) from None
+        n = int(f)
+    if not limits[0] <= n <= limits[1]:
+        raise ValueError(text)
+    return n
+
+
 def text_to_value(field, text):
     """Matnni maydon turiga o'giradi. Bo'sh matn → NULL. Xato bo'lsa ValueError."""
     t = text.strip()
@@ -53,9 +82,12 @@ def text_to_value(field, text):
         return NULL
     ft = field.type()
     if ft in INT_TYPES:
-        return int(float(t.replace(",", ".").replace(" ", "")))
+        return _parse_int(t, INT_RANGES[ft])
     if ft == QVariant.Double:
-        return float(t.replace(",", ".").replace(" ", ""))
+        num = float(t.replace(",", ".").replace(" ", ""))
+        if not math.isfinite(num):
+            raise ValueError(t)
+        return num
     if ft == QVariant.Bool:
         low = t.lower()
         if low in ("1", "true", "ha", "yes", "t", "y"):
@@ -75,6 +107,13 @@ def text_to_value(field, text):
         if not d.isValid():
             raise ValueError(t)
         return d
+    if ft == QVariant.Time:
+        tm = QTime.fromString(t, Qt.ISODateWithMs)
+        if not tm.isValid():
+            tm = QTime.fromString(t, Qt.ISODate)
+        if not tm.isValid():
+            raise ValueError(t)
+        return tm
     return text  # matn maydonlari — bo'shliqlarni o'zgartirmaymiz
 
 
@@ -331,7 +370,8 @@ class TextEditor(FieldEditor):
         self._line.textEdited.connect(lambda _t: self._user_edited())
         ft = self.field.type()
         if ft in INT_TYPES:
-            self._line.setValidator(QIntValidator(self._line))
+            # QIntValidator 32 bit bilan cheklangan; chegarani _parse_int tekshiradi
+            self._line.setValidator(QRegularExpressionValidator(QRegularExpression("-?[0-9]*"), self._line))
         # Double maydonlar uchun validator qo'ymaymiz: vergul ham qabul qilinadi,
         # xato bo'lsa yorliq qizil bo'ladi.
         return w
@@ -434,7 +474,7 @@ class ValueMapEditor(FieldEditor):
             return
         w.setItemText(0, NULL_TEXT)
         for i in range(1, w.count()):
-            if str(w.itemData(i)) == str(value):
+            if str(w.itemData(i)) in (str(value), value_to_text(value)):
                 w.setCurrentIndex(i)
                 return
         w.addItem(str(value), value)
